@@ -373,6 +373,7 @@ struct adc_stm32_cfg {
 	const uint8_t *table_raw_resolution;
 	const uint32_t *table_ll_resolution;
 	const uint16_t sampling_time_table[STM32_NB_SAMPLING_TIME];
+	uint16_t ext_trigger;
 	int8_t table_resolution_size;
 	int8_t num_sampling_time_common_channels;
 	int8_t sequencer_type;
@@ -2090,6 +2091,18 @@ static void adc_context_on_complete(struct adc_context *ctx, int status)
 	adc_stm32_clear_internal_channels(data->dev);
 
 #endif /* CONFIG_ADC_STM32_INJECTED_CHANNELS */
+
+#if !DT_HAS_COMPAT_STATUS_OKAY(st_stm32f1_adc) && !DT_HAS_COMPAT_STATUS_OKAY(st_stm32f4_adc)
+#ifdef CONFIG_ADC_STM32_INJECTED_CHANNELS
+	if (ctx->sequence.priority == STM32_REG_SEQ_PRIORITY) {
+		LL_ADC_REG_StopConversion(adc);
+	} else {
+		LL_ADC_INJ_StopConversion(adc);
+	}
+#else /* CONFIG_ADC_STM32_INJECTED_CHANNELS */
+	LL_ADC_REG_StopConversion(adc);
+#endif /* CONFIG_ADC_STM32_INJECTED_CHANNELS */
+#endif /* !DT_HAS_COMPAT_STATUS_OKAY(st_stm32f1_adc)&&!DT_HAS_COMPAT_STATUS_OKAY(st_stm32f4_adc) */
 }
 
 static int adc_stm32_read(const struct device *dev,
@@ -2739,8 +2752,9 @@ static int adc_sub_stm32_init_internal(const struct device *dev, bool wakeup)
 
 #if defined(HAS_CALIBRATION)
 	adc_stm32_calibrate(dev, true);
-	LL_ADC_REG_SetTriggerSource(adc, LL_ADC_REG_TRIG_SOFTWARE);
 #endif /* HAS_CALIBRATION */
+
+	LL_ADC_REG_SetTriggerSource(adc, parent_config->ext_trigger);
 
 #ifdef CONFIG_ADC_STM32_VREFINT_CALIBRATE
 	if (adc_stm32_is_vrefint_owner(dev) && !wakeup) {
@@ -3167,6 +3181,15 @@ DT_INST_FOREACH_STATUS_OKAY(ADC_STM32_DT_INST_GENERATE_ISR)
 			(ADC_SUB_STM32_DT_DMA_CHANNEL_INIT(node_id, PERIPHERAL, MEMORY)),	\
 			(/* Required for other adc instances without dma */))
 
+#if defined(CONFIG_STM32_HAL2)
+#define EXT_TRIGGER(inst) \
+	.ext_trigger = CONCAT(LL_ADC_REG_TRIG_, DT_INST_STRING_TOKEN(inst, st_adc_ext_trigger))
+#else
+#define LL_ADC_REG_TRIG_EXT_SOFTWARE LL_ADC_REG_TRIG_SOFTWARE
+#define EXT_TRIGGER(inst) \
+	.ext_trigger = CONCAT(LL_ADC_REG_TRIG_EXT_, DT_INST_STRING_TOKEN(inst, st_adc_ext_trigger))
+#endif
+
 #define LIST_RESOLUTION(i, inst)								\
 	CONCAT(LL_ADC_RESOLUTION_, DT_INST_PROP_BY_IDX(inst, st_adc_resolutions, i), B)
 
@@ -3289,6 +3312,7 @@ DT_INST_FOREACH_STATUS_OKAY(ADC_STM32_DT_INST_GENERATE_ISR)
 		.has_differential_support =							\
 			DT_INST_PROP(inst, st_adc_has_differential_support),			\
 		.has_injected_support = DT_INST_PROP(inst, st_adc_has_injected_support),	\
+		EXT_TRIGGER(inst),								\
 		.sampling_time_table = DT_INST_PROP(inst, sampling_times),			\
 		.num_sampling_time_common_channels =						\
 			DT_INST_PROP_OR(inst, num_sampling_time_common_channels, 0),		\
